@@ -1,0 +1,355 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// USER & WORKSPACE MANAGEMENT
+// -----------------------------------------------------------------------------
+// Design Decision:
+// - Users are global entities linked to Workspaces via WorkspaceMember.
+// - Workspaces are the primary billing and resource usage units.
+// - This allows a single user to belong to multiple organizations (Personal, Company A, Company B).
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String?
+  emailVerified Boolean?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relationships
+  memberships   WorkspaceMember[]
+  creatorProfile CreatorProfile?
+
+  // Auth Relationships
+  sessions      Session[]
+  accounts      Account[]
+}
+
+model Workspace {
+  id            String    @id @default(uuid())
+  name          String
+  slug          String    @unique // For URL generation
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relationships
+  members       WorkspaceMember[]
+  automations   Automation[]      // Automations owned by this workspace
+  workflows     Workflow[]        // Workflows configured in this workspace
+  wallet        CreditWallet?     // 1:1 Relationship - Workspace holds the balance
+  purchases     Purchase[]
+}
+
+// Intermediary table for Many-to-Many between User and Workspace
+model WorkspaceMember {
+  id            String    @id @default(uuid())
+  userId        String
+  workspaceId   String
+  role          WorkspaceRole @default(MEMBER)
+  joinedAt      DateTime  @default(now())
+
+  user          User      @relation(fields: [userId], references: [id])
+  workspace     Workspace @relation(fields: [workspaceId], references: [id])
+
+  @@unique([userId, workspaceId])
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+// -----------------------------------------------------------------------------
+// CREDIT SYSTEM (Billing & Usage)
+// -----------------------------------------------------------------------------
+// Design Decision:
+// - Credits are the currency of the platform.
+// - Full audit trail is required via CreditTransaction.
+// - Transactions are immutable; balance is calculated or cached in Wallet.
+
+model CreditWallet {
+  id            String    @id @default(uuid())
+  workspaceId   String    @unique
+  balance       Int       @default(0) // Cached balance for quick access
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  workspace     Workspace @relation(fields: [workspaceId], references: [id])
+  transactions  CreditTransaction[]
+}
+
+model CreditTransaction {
+  id            String    @id @default(uuid())
+  walletId      String
+  amount        Int       // Positive for purchases/refunds, negative for usage
+  type          TransactionType
+  description   String?   // Human readable reason "Ran Workflow #123"
+  metadata      Json?     // Stores usage details (e.g., duration, memory used)
+  createdAt     DateTime  @default(now())
+
+  // Audit linking
+  purchaseId    String?   // If source is a purchase
+  workflowRunId String?   // If source is usage
+
+  wallet        CreditWallet @relation(fields: [walletId], references: [id])
+  purchase      Purchase?    @relation(fields: [purchaseId], references: [id])
+  workflowRun   WorkflowRun? @relation(fields: [workflowRunId], references: [id])
+}
+
+enum TransactionType {
+  PURCHASE      // Buying credits
+  USAGE         // Consuming credits for execution
+  REFUND
+  BONUS
+}
+
+// -----------------------------------------------------------------------------
+// CORE ENGINE: AUTOMATIONS
+// -----------------------------------------------------------------------------
+// Design Decision:
+// - Automations are the "Classes". AutomationVersions are the implementation snapshots.
+// - Immutable versioning is CRITICAL for reliability. Users rely on v1.0.0 even if v2.0.0 is broken.
+// - Tags allow flexible organization.
+
+model Automation {
+  id            String    @id @default(uuid())
+  workspaceId   String    // Owner of the automation
+  name          String
+  slug          String    @unique // global-namespace-slug? or workspace-scoped? Assuming Global for marketplace.
+  description   String?
+  isPublic      Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  workspace     Workspace @relation(fields: [workspaceId], references: [id])
+  versions      AutomationVersion[]
+  listing       MarketplaceListing?
+}
+
+model AutomationVersion {
+  id            String    @id @default(uuid())
+  automationId  String
+  version       String    // SemVer, e.g., "1.0.0"
+  changelog     String?
+  
+  // The actual logic payload
+  definition    Json      // The code/flow chart structure
+  
+  // Execution Contracts
+  inputSchema   Json?     // JSON Schema for inputs
+  outputSchema  Json?     // JSON Schema for outputs
+  
+  // State
+  publishedAt   DateTime  @default(now())
+  isDeprecated  Boolean   @default(false)
+
+  automation    Automation @relation(fields: [automationId], references: [id])
+  
+  // Composition: Dependencies needed by this version
+  dependencies  AutomationDependency[] @relation("DependentVersion")
+  
+  // Inverse: This version is a dependency for others
+  dependents    AutomationDependency[] @relation("DependencyVersion")
+  
+  // Who is running this version?
+  workflows     Workflow[] // Workflows pinned to this version
+  runs          WorkflowRun[] // Direct link to runs for historical accuracy
+  
+  @@unique([automationId, version]) // Ensure version uniqueness per automation
+}
+
+// Tracks the dependency graph between automation versions
+// "Version A depends on Version B"
+model AutomationDependency {
+  id                  String    @id @default(uuid())
+  dependentVersionId  String    // The version that NEEDS the dependency
+  dependencyVersionId String    // The version BEING used
+  
+  dependent           AutomationVersion @relation("DependentVersion", fields: [dependentVersionId], references: [id])
+  dependency          AutomationVersion @relation("DependencyVersion", fields: [dependencyVersionId], references: [id])
+
+  @@unique([dependentVersionId, dependencyVersionId])
+}
+
+// -----------------------------------------------------------------------------
+// EXECUTION: WORKFLOWS
+// -----------------------------------------------------------------------------
+// Design Decision:
+// - Workflow is an *Instance* of an Automation.
+// - It holds the configuration (API keys, specific params) and the Schedule.
+// - It is pinned to a specific AutomationVersion to ensure stability.
+
+model Workflow {
+  id                  String    @id @default(uuid())
+  workspaceId         String
+  name                String
+  isEnabled           Boolean   @default(true)
+  
+  // Configuration
+  automationVersionId String
+  config              Json      // Actual inputs/environment variables for this instance
+  triggerConfig       Json?     // Cron schedule or webhook settings
+  
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  workspace           Workspace @relation(fields: [workspaceId], references: [id])
+  automationVersion   AutomationVersion @relation(fields: [automationVersionId], references: [id])
+  runs                WorkflowRun[]
+}
+
+model WorkflowRun {
+  id                  String    @id @default(uuid())
+  workflowId          String
+  automationVersionId String    // Snapshotting strictly which version ran
+  
+  status              RunStatus @default(PENDING)
+  startedAt           DateTime  @default(now())
+  completedAt         DateTime?
+  durationMs          Int?
+  
+  // Results
+  inputSnapshot       Json      // Record what went in
+  outputSnapshot      Json?     // Record what came out
+  error               Json?     // Structured error info
+  
+  // Cost
+  creditsConsumed     Int       @default(0)
+
+  workflow            Workflow  @relation(fields: [workflowId], references: [id])
+  automationVersion   AutomationVersion @relation(fields: [automationVersionId], references: [id])
+  logs                ExecutionLog[]
+  creditTransaction   CreditTransaction[]
+}
+
+enum RunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model ExecutionLog {
+  id            String    @id @default(uuid())
+  workflowRunId String
+  timestamp     DateTime  @default(now())
+  level         LogLevel  @default(INFO)
+  message       String
+  data          Json?     // Contextual data
+
+  workflowRun   WorkflowRun @relation(fields: [workflowRunId], references: [id])
+}
+
+enum LogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+}
+
+// -----------------------------------------------------------------------------
+// MARKETPLACE
+// -----------------------------------------------------------------------------
+// Design Decision:
+// - Creators can list Automations.
+// - Purchases grant access/licenses to Workspaces.
+
+model CreatorProfile {
+  id            String    @id @default(uuid())
+  userId        String    @unique
+  bio           String?
+  website       String?
+  // Payment payout details would go here
+  
+  user          User      @relation(fields: [userId], references: [id])
+}
+
+model MarketplaceListing {
+  id            String    @id @default(uuid())
+  automationId  String    @unique
+  
+  title         String
+  description   String    // Markdown supported
+  price         Int       // Price in Credits or Cents? Usually Credits in this ecosystem.
+  isFeatured    Boolean   @default(false)
+  isVerified    Boolean   @default(false) // Admin verification
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  automation    Automation @relation(fields: [automationId], references: [id])
+  purchases     Purchase[]
+}
+
+model Purchase {
+  id            String    @id @default(uuid())
+  workspaceId   String    // Who bought it
+  listingId     String    // What was bought
+  
+  pricePaid     Int
+  purchasedAt   DateTime  @default(now())
+  
+  // Transaction link for audit
+  transactions  CreditTransaction[]
+
+  workspace     Workspace @relation(fields: [workspaceId], references: [id])
+  listing       MarketplaceListing @relation(fields: [listingId], references: [id])
+}
+
+// -----------------------------------------------------------------------------
+// BETTER AUTH MODELS
+// -----------------------------------------------------------------------------
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Account {
+  id           String    @id @default(uuid())
+  userId       String
+  accountId    String
+  providerId   String
+  accessToken  String?
+  refreshToken String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope        String?
+  idToken      String?
+  password     String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Verification {
+  id         String   @id @default(uuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
