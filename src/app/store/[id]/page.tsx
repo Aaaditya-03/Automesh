@@ -73,9 +73,10 @@ export default async function StoreItemPage({ params }: PageProps) {
                         <pre className="bg-muted p-4 rounded-lg overflow-x-auto">
                             {JSON.stringify(
                                 // Extract simplistic shape from Zod schema for display
-                                (automation.inputSchema as any).shape ?
-                                    Object.keys((automation.inputSchema as any).shape) :
-                                    "Dynamic Schema",
+                                (automation.inputSchema instanceof Object && 'shape' in automation.inputSchema)
+                                    // @ts-ignore - We know it's a ZodObject if it has 'shape'
+                                    ? Object.keys(automation.inputSchema.shape)
+                                    : "Dynamic Schema",
                                 null, 2
                             )}
                         </pre>

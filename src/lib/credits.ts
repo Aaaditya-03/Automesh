@@ -93,7 +93,7 @@ export class CreditService {
                     amount: -amount, // Negative for deduction
                     type: 'USAGE',
                     description: reason,
-                    metadata: metadata || {},
+                    metadata: (metadata || {}) as Prisma.InputJsonValue,
                 },
             });
         }).catch(err => {

@@ -34,23 +34,32 @@ export const AutomationContractSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(3),
   version: z.string().regex(/^\d+\.\d+\.\d+$/, "Must be SemVer"),
-  
+
   // The heart of the contract: Input/Output validation
   // We store these as JSON Schema objects in DB, but at runtime we treat them as Zod schemas
-  inputSchema: z.record(z.any()).describe("Zod schema definition for inputs"), 
-  outputSchema: z.record(z.any()).describe("Zod schema definition for outputs"),
+  // We use z.any() here to allow putting actual Zod Schema objects in the runtime contract implementation
+  inputSchema: z.custom<z.ZodType>((val) => val instanceof z.ZodType).describe("Zod schema definition for inputs"),
+  outputSchema: z.custom<z.ZodType>((val) => val instanceof z.ZodType).describe("Zod schema definition for outputs"),
 
   requiredSecrets: z.array(z.string()).describe("List of secret keys required in env (e.g. ['OPENAI_API_KEY'])"),
-  
+
   retryConfig: RetryConfigSchema,
-  
+
   cost: CreditCostFormulaSchema,
-  
+
   sideEffects: z.array(SideEffectSchema),
-  
+
   // Compatibility: If this automation wraps another, what does it expect?
   // e.g., "Must be composable with any automation that outputs { email: string }"
-  inputCompatibility: z.record(z.any()).optional(),
+  inputCompatibility: z.record(z.string(), z.any()).optional(),
+
+  // Phase 8: Composability
+  // Explicitly declared dependencies on other automations
+  dependencies: z.array(z.object({
+    alias: z.string().describe("Local variable name for this dependency (e.g. 'mailer')"),
+    automationId: z.string().uuid(),
+    version: z.string().optional().describe("SemVer range, defaults to latest compatible"),
+  })).default([]),
 });
 
 export type AutomationContract = z.infer<typeof AutomationContractSchema>;
@@ -63,7 +72,7 @@ export type CreditCostFormula = z.infer<typeof CreditCostFormulaSchema>;
 // =============================================================================
 
 export class ContractValidator {
-  
+
   /**
    * Validates runtime inputs against the definition.
    * Throws strictly typed ZodError if invalid.
@@ -72,7 +81,7 @@ export class ContractValidator {
     // In a real generic runtime, we'd need to hydrate the schema from the stored definition.
     // For this type-safe demo, we assume the 'inputSchema' is a ZodObject.
     const schema = contract.inputSchema as z.ZodType<any>;
-    
+
     const result = schema.safeParse(inputs);
     if (!result.success) {
       return { success: false, error: result.error.format() };
@@ -87,14 +96,14 @@ export class ContractValidator {
   static estimateCost(contract: AutomationContract, estimatedDurationSeconds: number = 0, estimatedDataMb: number = 0): number {
     const { baseCost, variableCostPerSecond, variableCostPerMb } = contract.cost;
     let total = baseCost;
-    
+
     if (variableCostPerSecond) {
       total += Math.ceil(variableCostPerSecond * estimatedDurationSeconds);
     }
     if (variableCostPerMb) {
       total += Math.ceil(variableCostPerMb * estimatedDataMb);
     }
-    
+
     return total;
   }
 
@@ -106,20 +115,20 @@ export class ContractValidator {
     // Simplified compatibility check: 
     // Does Source.Output have all keys required by Target.Input?
     // In a full implementation, this would do deep schema subset validation.
-    
+
     // This is a mock implementation because Zod schemas don't expose structure easily without reflection.
     // We assume the schemas are passed as hydration-ready definitions in a real app.
-    
+
     // For specific example purposes:
     try {
-        const sourceOutput = (source.outputSchema as any).shape;
-        const targetInput = (target.inputSchema as any).shape;
-        
-        // Naive check: Are all required keys in target present in source?
-        // This is where generic type magic would happen in the platform core.
-        return true; 
+      const sourceOutput = (source.outputSchema as any).shape;
+      const targetInput = (target.inputSchema as any).shape;
+
+      // Naive check: Are all required keys in target present in source?
+      // This is where generic type magic would happen in the platform core.
+      return true;
     } catch (e) {
-        return false;
+      return false;
     }
   }
 }
@@ -134,7 +143,7 @@ export const SendEmailContract: AutomationContract = {
   id: "550e8400-e29b-41d4-a716-446655440000",
   name: "Send Transactional Email",
   version: "1.0.0",
-  
+
   // Runtime Zod Schema
   inputSchema: z.object({
     to: z.string().email(),
@@ -142,7 +151,7 @@ export const SendEmailContract: AutomationContract = {
     body: z.string().min(1),
     isHtml: z.boolean().default(false),
   }),
-  
+
   outputSchema: z.object({
     messageId: z.string(),
     status: z.enum(['SENT', 'QUEUED', 'FAILED']),
@@ -163,6 +172,7 @@ export const SendEmailContract: AutomationContract = {
   },
 
   sideEffects: ['SEND_EMAIL'],
+  dependencies: [],
 };
 
 // --- Example 2: Medium (Enrich Lead) ---
@@ -170,12 +180,12 @@ export const EnrichLeadContract: AutomationContract = {
   id: "660e8400-e29b-41d4-a716-446655440001",
   name: "Enrich Lead from LinkedIn",
   version: "2.1.0",
-  
+
   inputSchema: z.object({
     linkedInUrl: z.string().url().includes("linkedin.com/in/"),
     includeContactInfo: z.boolean().default(true),
   }),
-  
+
   outputSchema: z.object({
     firstName: z.string(),
     lastName: z.string(),
@@ -186,7 +196,7 @@ export const EnrichLeadContract: AutomationContract = {
   }),
 
   requiredSecrets: ["PROXYCURL_API_KEY"],
-  
+
   retryConfig: {
     maxAttempts: 1, // Don't retry expensive API calls blindly
     backoffFactor: 1,
@@ -202,6 +212,7 @@ export const EnrichLeadContract: AutomationContract = {
   },
 
   sideEffects: ['EXTERNAL_API_CALL', 'READ_DATA'],
+  dependencies: [],
 };
 
 // --- Example 3: Complex (ETL Pipeline) ---
@@ -209,7 +220,7 @@ export const DataPipelineContract: AutomationContract = {
   id: "770e8400-e29b-41d4-a716-446655440002",
   name: "Postgres -> Snowflake Sync",
   version: "3.0.0",
-  
+
   inputSchema: z.object({
     sourceTable: z.string(),
     destinationTable: z.string(),
@@ -217,7 +228,7 @@ export const DataPipelineContract: AutomationContract = {
     transformSql: z.string().optional(), // Optional SQL transformation to apply
     incrementalKey: z.string().optional(),
   }),
-  
+
   outputSchema: z.object({
     rowsProcessed: z.number(),
     rowsFailed: z.number(),
@@ -227,7 +238,7 @@ export const DataPipelineContract: AutomationContract = {
   }),
 
   requiredSecrets: ["PG_CONNECTION_STRING", "SNOWFLAKE_CONNECTION_STRING"],
-  
+
   retryConfig: {
     maxAttempts: 5,
     backoffFactor: 2,
@@ -242,4 +253,5 @@ export const DataPipelineContract: AutomationContract = {
   },
 
   sideEffects: ['READ_DATA', 'WRITE_DATA'],
+  dependencies: [],
 };

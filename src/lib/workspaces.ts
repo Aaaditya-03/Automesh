@@ -1,5 +1,5 @@
 import { prisma } from './prisma';
-import { WorkspaceRole, Workspace, WorkspaceMember } from '@prisma/client';
+import { WorkspaceRole, Workspace } from '@prisma/client';
 import { CreditService } from './credits'; // Workspaces need wallets!
 
 export class WorkspaceService {

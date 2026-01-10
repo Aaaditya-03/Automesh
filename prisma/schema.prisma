@@ -49,6 +49,7 @@ model Workspace {
   workflows     Workflow[]        // Workflows configured in this workspace
   wallet        CreditWallet?     // 1:1 Relationship - Workspace holds the balance
   purchases     Purchase[]
+  customer      Customer?
 }
 
 // Intermediary table for Many-to-Many between User and Workspace
@@ -352,4 +353,118 @@ model Verification {
   expiresAt  DateTime
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+}
+
+// -----------------------------------------------------------------------------
+// BILLING & PAYMENTS (Abstractions)
+// -----------------------------------------------------------------------------
+
+model Customer {
+  id                  String   @id @default(uuid())
+  workspaceId         String   @unique
+  
+  // Logical abstraction
+  provider            String   // "razorpay" | "stripe"
+  providerCustomerId  String   // The ID in the external system
+  
+  email               String?
+  name                String?
+  
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  
+  workspace           Workspace @relation(fields: [workspaceId], references: [id])
+  subscriptions       Subscription[]
+  invoices            Invoice[]
+  payments            Payment[]
+}
+
+model Subscription {
+  id                      String   @id @default(uuid())
+  customerId              String
+  
+  // Plan Details
+  planId                  String   // Internal Plan ID (e.g. "pro-monthly")
+  
+  // External Mapping
+  provider                String
+  providerSubscriptionId  String   @unique
+  
+  status                  SubscriptionStatus @default(ACTIVE)
+  currency                String   @default("USD") // or INR
+  amount                  Int
+  
+  currentPeriodStart      DateTime
+  currentPeriodEnd        DateTime
+  
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+  
+  customer                Customer @relation(fields: [customerId], references: [id])
+  invoices                Invoice[]
+}
+
+model Invoice {
+  id                  String   @id @default(uuid())
+  customerId          String
+  subscriptionId      String?
+  
+  providerInvoiceId   String?  @unique
+  
+  amount              Int
+  currency            String
+  status              InvoiceStatus
+  
+  paidAt              DateTime?
+  periodStart         DateTime?
+  periodEnd           DateTime?
+  
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  
+  customer            Customer @relation(fields: [customerId], references: [id])
+  subscription        Subscription? @relation(fields: [subscriptionId], references: [id])
+  payments            Payment[]
+}
+
+model Payment {
+  id                  String   @id @default(uuid())
+  customerId          String
+  invoiceId           String?
+  
+  // The actual money movement
+  providerPaymentId   String   @unique // Razorpay Payment ID / Stripe Charge ID
+  amount              Int
+  currency            String
+  status              PaymentStatus
+  
+  method              String?  // "card", "upi", etc.
+  
+  createdAt           DateTime @default(now())
+  
+  customer            Customer @relation(fields: [customerId], references: [id])
+  invoice             Invoice? @relation(fields: [invoiceId], references: [id])
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+  TRIALING
+}
+
+enum InvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
 }

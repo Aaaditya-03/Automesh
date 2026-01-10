@@ -18,20 +18,26 @@ export class WorkflowEngine {
     ): Promise<N8nWorkflow> {
 
         // 1. Re-hydrate Contract Types
-        // In a real app we'd need better type narrowing here since Prisma returns Json
-        const contract = {
-            inputSchema: version.inputSchema,
-        } as unknown as AutomationContract;
+        // We act on the assumption that inputSchema in DB is a valid Zod schema definition
+        // We create a partial contract just for validation purposes
+        const contract: Pick<AutomationContract, 'inputSchema'> = {
+            inputSchema: version.inputSchema as unknown as AutomationContract['inputSchema'],
+        };
 
         // 2. Validate Inputs
-        const validation = ContractValidator.validateInput(contract, inputs);
+        // We cast to AutomationContract because validateInput expects the full type, 
+        // but it only USES inputSchema. This is a partial safe cast.
+        const validation = ContractValidator.validateInput(contract as AutomationContract, inputs);
         if (!validation.success) {
             throw new Error(`Invalid inputs: ${JSON.stringify(validation.error)}`);
         }
 
         // 3. Hydrate Template
         // We assume version.definition IS the n8n JSON Structure
-        let workflow = version.definition as unknown as N8nWorkflow;
+        if (!version.definition || typeof version.definition !== 'object') {
+            throw new Error("Invalid Automation Definition: Not an object");
+        }
+        let workflow = version.definition as unknown as N8nWorkflow; // We still need cast from JsonValue, but verified object above
 
         // CLONE to avoid mutating reference if cached
         workflow = JSON.parse(JSON.stringify(workflow));
