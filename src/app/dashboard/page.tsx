@@ -6,6 +6,7 @@ import { ObservabilityService } from "@/lib/observability";
 import { RunHistoryTable } from "@/components/dashboard/run-history-table";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Activity, CreditCard } from "lucide-react";
+import { CreditPurchaseModal } from "@/components/billing/credit-purchase-modal";
 
 export default async function DashboardPage() {
     const session = await auth.api.getSession({
@@ -36,10 +37,13 @@ export default async function DashboardPage() {
 
             {/* Header */}
             <div className="flex items-center justify-between">
-                <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-                <div className="text-sm text-muted-foreground">
-                    Workspace: <span className="font-semibold text-foreground">{activeWorkspace.name}</span>
+                <div>
+                    <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
+                    <div className="text-sm text-muted-foreground mt-1">
+                        Workspace: <span className="font-semibold text-foreground">{activeWorkspace.name}</span>
+                    </div>
                 </div>
+                <CreditPurchaseModal workspaceId={activeWorkspace.id} />
             </div>
 
             {/* KPI Cards */}
