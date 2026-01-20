@@ -19,49 +19,51 @@ datasource db {
 // - This allows a single user to belong to multiple organizations (Personal, Company A, Company B).
 
 model User {
-  id            String    @id @default(uuid())
-  email         String    @unique
+  id            String   @id @default(uuid())
+  email         String   @unique
   name          String?
   emailVerified Boolean?
   image         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   // Relationships
-  memberships   WorkspaceMember[]
+  memberships    WorkspaceMember[]
   creatorProfile CreatorProfile?
 
   // Auth Relationships
-  sessions      Session[]
-  accounts      Account[]
+  sessions Session[]
+  accounts Account[]
 }
 
 model Workspace {
-  id            String    @id @default(uuid())
-  name          String
-  slug          String    @unique // For URL generation
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique // For URL generation
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   // Relationships
-  members       WorkspaceMember[]
-  automations   Automation[]      // Automations owned by this workspace
-  workflows     Workflow[]        // Workflows configured in this workspace
-  wallet        CreditWallet?     // 1:1 Relationship - Workspace holds the balance
-  purchases     Purchase[]
-  customer      Customer?
+  members     WorkspaceMember[]
+  automations Automation[] // Automations owned by this workspace
+  workflows   Workflow[] // Workflows configured in this workspace
+  wallet      CreditWallet? // 1:1 Relationship - Workspace holds the balance
+  purchases   Purchase[]
+  customer    Customer?
+
+  licenses WorkspaceAutomationLicense[]
 }
 
 // Intermediary table for Many-to-Many between User and Workspace
 model WorkspaceMember {
-  id            String    @id @default(uuid())
-  userId        String
-  workspaceId   String
-  role          WorkspaceRole @default(MEMBER)
-  joinedAt      DateTime  @default(now())
+  id          String        @id @default(uuid())
+  userId      String
+  workspaceId String
+  role        WorkspaceRole @default(MEMBER)
+  joinedAt    DateTime      @default(now())
 
-  user          User      @relation(fields: [userId], references: [id])
-  workspace     Workspace @relation(fields: [workspaceId], references: [id])
+  user      User      @relation(fields: [userId], references: [id])
+  workspace Workspace @relation(fields: [workspaceId], references: [id])
 
   @@unique([userId, workspaceId])
 }
@@ -82,37 +84,42 @@ enum WorkspaceRole {
 // - Transactions are immutable; balance is calculated or cached in Wallet.
 
 model CreditWallet {
-  id            String    @id @default(uuid())
-  workspaceId   String    @unique
-  balance       Int       @default(0) // Cached balance for quick access
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id           String    @id @default(uuid())
+  workspaceId  String    @unique
+  balance      Int       @default(0)
+  monthlyQuota Int       @default(0)
+  resetAt      DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
-  workspace     Workspace @relation(fields: [workspaceId], references: [id])
-  transactions  CreditTransaction[]
+  workspace    Workspace           @relation(fields: [workspaceId], references: [id])
+  transactions CreditTransaction[]
 }
 
 model CreditTransaction {
-  id            String    @id @default(uuid())
-  walletId      String
-  amount        Int       // Positive for purchases/refunds, negative for usage
-  type          TransactionType
-  description   String?   // Human readable reason "Ran Workflow #123"
-  metadata      Json?     // Stores usage details (e.g., duration, memory used)
-  createdAt     DateTime  @default(now())
+  id          String          @id @default(uuid())
+  walletId    String
+  amount      Int
+  type        TransactionType
+  description String?
+  metadata    Json?
+  createdAt   DateTime        @default(now())
 
-  // Audit linking
-  purchaseId    String?   // If source is a purchase
-  workflowRunId String?   // If source is usage
+  purchaseId    String?
+  workflowRunId String? @unique
 
-  wallet        CreditWallet @relation(fields: [walletId], references: [id])
-  purchase      Purchase?    @relation(fields: [purchaseId], references: [id])
-  workflowRun   WorkflowRun? @relation(fields: [workflowRunId], references: [id])
+  wallet      CreditWallet @relation(fields: [walletId], references: [id])
+  purchase    Purchase?    @relation(fields: [purchaseId], references: [id])
+  workflowRun WorkflowRun? @relation(fields: [workflowRunId], references: [id])
+
+  @@index([walletId])
+  @@index([purchaseId])
+  @@index([workflowRunId])
 }
 
 enum TransactionType {
-  PURCHASE      // Buying credits
-  USAGE         // Consuming credits for execution
+  PURCHASE // Buying credits
+  USAGE // Consuming credits for execution
   REFUND
   BONUS
 }
@@ -126,63 +133,80 @@ enum TransactionType {
 // - Tags allow flexible organization.
 
 model Automation {
-  id            String    @id @default(uuid())
-  workspaceId   String    // Owner of the automation
-  name          String
-  slug          String    @unique // global-namespace-slug? or workspace-scoped? Assuming Global for marketplace.
-  description   String?
-  isPublic      Boolean   @default(false)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id               String  @id @default(uuid())
+  workspaceId      String
+  creatorProfileId String?
 
-  workspace     Workspace @relation(fields: [workspaceId], references: [id])
-  versions      AutomationVersion[]
-  listing       MarketplaceListing?
+  name        String
+  slug        String           @unique
+  description String?
+  isPublic    Boolean          @default(false)
+  status      AutomationStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace      Workspace           @relation(fields: [workspaceId], references: [id])
+  creatorProfile CreatorProfile?     @relation(fields: [creatorProfileId], references: [id])
+  versions       AutomationVersion[]
+  listing        MarketplaceListing?
+
+  licenses WorkspaceAutomationLicense[]
+
+  @@index([workspaceId])
+  @@index([creatorProfileId])
 }
 
 model AutomationVersion {
-  id            String    @id @default(uuid())
-  automationId  String
-  version       String    // SemVer, e.g., "1.0.0"
-  changelog     String?
-  
-  // The actual logic payload
-  definition    Json      // The code/flow chart structure
-  
-  // Execution Contracts
-  inputSchema   Json?     // JSON Schema for inputs
-  outputSchema  Json?     // JSON Schema for outputs
-  
-  // State
-  publishedAt   DateTime  @default(now())
-  isDeprecated  Boolean   @default(false)
+  id           String  @id @default(uuid())
+  automationId String
+  version      String // SemVer, e.g., "1.0.0"
+  changelog    String?
 
-  automation    Automation @relation(fields: [automationId], references: [id])
-  
+  // The actual logic payload
+  definition Json // The code/flow chart structure
+
+  // Execution Contracts
+  inputSchema  Json? // JSON Schema for inputs
+  outputSchema Json? // JSON Schema for outputs
+
+  // State
+  publishedAt  DateTime @default(now())
+  isDeprecated Boolean  @default(false)
+
+  automation Automation @relation(fields: [automationId], references: [id])
+
   // Composition: Dependencies needed by this version
-  dependencies  AutomationDependency[] @relation("DependentVersion")
-  
+  dependencies AutomationDependency[] @relation("DependentVersion")
+
   // Inverse: This version is a dependency for others
-  dependents    AutomationDependency[] @relation("DependencyVersion")
-  
+  dependents AutomationDependency[] @relation("DependencyVersion")
+
   // Who is running this version?
-  workflows     Workflow[] // Workflows pinned to this version
-  runs          WorkflowRun[] // Direct link to runs for historical accuracy
-  
+  workflows Workflow[] // Workflows pinned to this version
+  runs      WorkflowRun[] // Direct link to runs for historical accuracy
+
   @@unique([automationId, version]) // Ensure version uniqueness per automation
 }
 
 // Tracks the dependency graph between automation versions
 // "Version A depends on Version B"
 model AutomationDependency {
-  id                  String    @id @default(uuid())
-  dependentVersionId  String    // The version that NEEDS the dependency
-  dependencyVersionId String    // The version BEING used
-  
-  dependent           AutomationVersion @relation("DependentVersion", fields: [dependentVersionId], references: [id])
-  dependency          AutomationVersion @relation("DependencyVersion", fields: [dependencyVersionId], references: [id])
+  id                  String @id @default(uuid())
+  dependentVersionId  String // The version that NEEDS the dependency
+  dependencyVersionId String // The version BEING used
+
+  dependent  AutomationVersion @relation("DependentVersion", fields: [dependentVersionId], references: [id])
+  dependency AutomationVersion @relation("DependencyVersion", fields: [dependencyVersionId], references: [id])
 
   @@unique([dependentVersionId, dependencyVersionId])
+}
+
+enum AutomationStatus {
+  DRAFT
+  PUBLISHED
+  DEPRECATED
+  REMOVED
 }
 
 // -----------------------------------------------------------------------------
@@ -194,46 +218,55 @@ model AutomationDependency {
 // - It is pinned to a specific AutomationVersion to ensure stability.
 
 model Workflow {
-  id                  String    @id @default(uuid())
+  id                  String @id @default(uuid())
   workspaceId         String
-  name                String
-  isEnabled           Boolean   @default(true)
-  
-  // Configuration
   automationVersionId String
-  config              Json      // Actual inputs/environment variables for this instance
-  triggerConfig       Json?     // Cron schedule or webhook settings
-  
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
 
-  workspace           Workspace @relation(fields: [workspaceId], references: [id])
-  automationVersion   AutomationVersion @relation(fields: [automationVersionId], references: [id])
-  runs                WorkflowRun[]
+  name        String
+  isEnabled   Boolean     @default(true)
+  environment Environment @default(PROD)
+
+  config        Json
+  triggerConfig Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace         Workspace         @relation(fields: [workspaceId], references: [id])
+  automationVersion AutomationVersion @relation(fields: [automationVersionId], references: [id])
+  runs              WorkflowRun[]
+
+  @@index([workspaceId])
+  @@index([automationVersionId])
 }
 
 model WorkflowRun {
-  id                  String    @id @default(uuid())
+  id                  String @id @default(uuid())
   workflowId          String
-  automationVersionId String    // Snapshotting strictly which version ran
-  
-  status              RunStatus @default(PENDING)
-  startedAt           DateTime  @default(now())
-  completedAt         DateTime?
-  durationMs          Int?
-  
-  // Results
-  inputSnapshot       Json      // Record what went in
-  outputSnapshot      Json?     // Record what came out
-  error               Json?     // Structured error info
-  
-  // Cost
-  creditsConsumed     Int       @default(0)
+  automationVersionId String // Snapshotting strictly which version ran
 
-  workflow            Workflow  @relation(fields: [workflowId], references: [id])
-  automationVersion   AutomationVersion @relation(fields: [automationVersionId], references: [id])
-  logs                ExecutionLog[]
-  creditTransaction   CreditTransaction[]
+  status      RunStatus @default(PENDING)
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+  durationMs  Int?
+
+  // Results
+  inputSnapshot  Json // Record what went in
+  outputSnapshot Json? // Record what came out
+  error          Json? // Structured error info
+
+  // Cost
+  creditsConsumed Int @default(0)
+
+  workflow          Workflow           @relation(fields: [workflowId], references: [id])
+  automationVersion AutomationVersion  @relation(fields: [automationVersionId], references: [id])
+  logs              ExecutionLog[]
+  creditTransaction CreditTransaction?
+}
+
+enum Environment {
+  DEV
+  PROD
 }
 
 enum RunStatus {
@@ -245,14 +278,14 @@ enum RunStatus {
 }
 
 model ExecutionLog {
-  id            String    @id @default(uuid())
+  id            String   @id @default(uuid())
   workflowRunId String
-  timestamp     DateTime  @default(now())
-  level         LogLevel  @default(INFO)
+  timestamp     DateTime @default(now())
+  level         LogLevel @default(INFO)
   message       String
-  data          Json?     // Contextual data
+  data          Json? // Contextual data
 
-  workflowRun   WorkflowRun @relation(fields: [workflowRunId], references: [id])
+  workflowRun WorkflowRun @relation(fields: [workflowRunId], references: [id])
 }
 
 enum LogLevel {
@@ -270,45 +303,60 @@ enum LogLevel {
 // - Purchases grant access/licenses to Workspaces.
 
 model CreatorProfile {
-  id            String    @id @default(uuid())
-  userId        String    @unique
-  bio           String?
-  website       String?
+  id      String  @id @default(uuid())
+  userId  String  @unique
+  bio     String?
+  website String?
   // Payment payout details would go here
-  
-  user          User      @relation(fields: [userId], references: [id])
+
+  user        User         @relation(fields: [userId], references: [id])
+  automations Automation[]
+}
+
+model WorkspaceAutomationLicense {
+  id           String   @id @default(uuid())
+  workspaceId  String
+  automationId String
+  purchasedAt  DateTime @default(now())
+
+  workspace  Workspace  @relation(fields: [workspaceId], references: [id])
+  automation Automation @relation(fields: [automationId], references: [id])
+
+  @@unique([workspaceId, automationId])
 }
 
 model MarketplaceListing {
-  id            String    @id @default(uuid())
-  automationId  String    @unique
-  
-  title         String
-  description   String    // Markdown supported
-  price         Int       // Price in Credits or Cents? Usually Credits in this ecosystem.
-  isFeatured    Boolean   @default(false)
-  isVerified    Boolean   @default(false) // Admin verification
-  
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id           String @id @default(uuid())
+  automationId String @unique
 
-  automation    Automation @relation(fields: [automationId], references: [id])
-  purchases     Purchase[]
+  title       String
+  description String // Markdown supported
+  price       Int // Price in Credits or Cents? Usually Credits in this ecosystem.
+  isFeatured  Boolean @default(false)
+  isVerified  Boolean @default(false) // Admin verification
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  automation Automation @relation(fields: [automationId], references: [id])
+  purchases  Purchase[]
 }
 
 model Purchase {
-  id            String    @id @default(uuid())
-  workspaceId   String    // Who bought it
-  listingId     String    // What was bought
-  
-  pricePaid     Int
-  purchasedAt   DateTime  @default(now())
-  
-  // Transaction link for audit
-  transactions  CreditTransaction[]
+  id          String @id @default(uuid())
+  workspaceId String
+  listingId   String
 
-  workspace     Workspace @relation(fields: [workspaceId], references: [id])
-  listing       MarketplaceListing @relation(fields: [listingId], references: [id])
+  pricePaid   Int
+  purchasedAt DateTime @default(now())
+
+  transactions CreditTransaction[]
+
+  workspace Workspace          @relation(fields: [workspaceId], references: [id])
+  listing   MarketplaceListing @relation(fields: [listingId], references: [id])
+
+  @@index([workspaceId])
+  @@index([listingId])
 }
 
 // -----------------------------------------------------------------------------
@@ -325,25 +373,25 @@ model Session {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Account {
-  id           String    @id @default(uuid())
-  userId       String
-  accountId    String
-  providerId   String
-  accessToken  String?
-  refreshToken String?
+  id                    String    @id @default(uuid())
+  userId                String
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
   accessTokenExpiresAt  DateTime?
   refreshTokenExpiresAt DateTime?
-  scope        String?
-  idToken      String?
-  password     String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  scope                 String?
+  idToken               String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Verification {
@@ -360,90 +408,90 @@ model Verification {
 // -----------------------------------------------------------------------------
 
 model Customer {
-  id                  String   @id @default(uuid())
-  workspaceId         String   @unique
-  
-  // Logical abstraction
-  provider            String   // "razorpay" | "stripe"
-  providerCustomerId  String   // The ID in the external system
-  
-  email               String?
-  name                String?
-  
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
-  
-  workspace           Workspace @relation(fields: [workspaceId], references: [id])
-  subscriptions       Subscription[]
-  invoices            Invoice[]
-  payments            Payment[]
+  id          String @id @default(uuid())
+  workspaceId String @unique
+
+  provider           String
+  providerCustomerId String
+
+  email String?
+  name  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id])
+  subscriptions Subscription[]
+  invoices      Invoice[]
+  payments      Payment[]
+
+  @@index([providerCustomerId])
 }
 
 model Subscription {
-  id                      String   @id @default(uuid())
-  customerId              String
-  
-  // Plan Details
-  planId                  String   // Internal Plan ID (e.g. "pro-monthly")
-  
-  // External Mapping
-  provider                String
-  providerSubscriptionId  String   @unique
-  
-  status                  SubscriptionStatus @default(ACTIVE)
-  currency                String   @default("USD") // or INR
-  amount                  Int
-  
-  currentPeriodStart      DateTime
-  currentPeriodEnd        DateTime
-  
-  createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
-  
-  customer                Customer @relation(fields: [customerId], references: [id])
-  invoices                Invoice[]
+  id         String @id @default(uuid())
+  customerId String
+
+  planId                 String
+  provider               String
+  providerSubscriptionId String @unique
+
+  status   SubscriptionStatus @default(ACTIVE)
+  currency String             @default("USD")
+  amount   Int
+
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  customer Customer  @relation(fields: [customerId], references: [id])
+  invoices Invoice[]
+
+  @@index([customerId])
 }
 
 model Invoice {
-  id                  String   @id @default(uuid())
-  customerId          String
-  subscriptionId      String?
-  
-  providerInvoiceId   String?  @unique
-  
-  amount              Int
-  currency            String
-  status              InvoiceStatus
-  
-  paidAt              DateTime?
-  periodStart         DateTime?
-  periodEnd           DateTime?
-  
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
-  
-  customer            Customer @relation(fields: [customerId], references: [id])
-  subscription        Subscription? @relation(fields: [subscriptionId], references: [id])
-  payments            Payment[]
+  id             String  @id @default(uuid())
+  customerId     String
+  subscriptionId String?
+
+  providerInvoiceId String? @unique
+
+  amount   Int
+  currency String
+  status   InvoiceStatus
+
+  paidAt      DateTime?
+  periodStart DateTime?
+  periodEnd   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  customer     Customer      @relation(fields: [customerId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  payments     Payment[]
 }
 
 model Payment {
-  id                  String   @id @default(uuid())
-  customerId          String
-  invoiceId           String?
-  
+  id         String  @id @default(uuid())
+  customerId String
+  invoiceId  String?
+
   // The actual money movement
-  providerPaymentId   String   @unique // Razorpay Payment ID / Stripe Charge ID
-  amount              Int
-  currency            String
-  status              PaymentStatus
-  
-  method              String?  // "card", "upi", etc.
-  
-  createdAt           DateTime @default(now())
-  
-  customer            Customer @relation(fields: [customerId], references: [id])
-  invoice             Invoice? @relation(fields: [invoiceId], references: [id])
+  providerPaymentId String        @unique // Razorpay Payment ID / Stripe Charge ID
+  amount            Int
+  currency          String
+  status            PaymentStatus
+
+  method String? // "card", "upi", etc.
+
+  createdAt DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id])
+  invoice  Invoice? @relation(fields: [invoiceId], references: [id])
 }
 
 enum SubscriptionStatus {

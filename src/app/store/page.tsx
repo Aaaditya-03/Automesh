@@ -1,5 +1,5 @@
 import { AutomationCard } from "@/components/store/automation-card";
-import { SendEmailContract, EnrichLeadContract, DataPipelineContract } from "@/lib/contracts";
+import { SendEmailContract, EnrichLeadContract, DataPipelineContract } from "@/lib/contracts/contracts";
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
 

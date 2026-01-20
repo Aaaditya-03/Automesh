@@ -3,7 +3,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Zap, ArrowRight, ShieldCheck } from "lucide-react";
-import { AutomationContract } from "@/lib/contracts";
+import { AutomationContract } from "@/lib/contracts/contracts";
 
 interface AutomationCardProps {
     automation: AutomationContract;

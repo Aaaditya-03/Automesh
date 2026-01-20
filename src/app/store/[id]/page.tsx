@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { SendEmailContract, EnrichLeadContract, DataPipelineContract } from "@/lib/contracts";
+import { SendEmailContract, EnrichLeadContract, DataPipelineContract } from "@/lib/contracts/contracts";
 import { SandboxVisualizer } from "@/components/store/sandbox-visualizer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

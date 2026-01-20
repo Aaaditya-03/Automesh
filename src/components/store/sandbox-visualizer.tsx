@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { CreditCostFormula } from "@/lib/contracts";
+import { CreditCostFormula } from "@/lib/contracts/contracts";
 import { Zap, Database, Server, CheckCircle, ArrowRight, Coins } from "lucide-react";
 import { cn } from "@/lib/utils";
 

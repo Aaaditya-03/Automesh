@@ -1,5 +1,5 @@
 import { auth } from "@/lib/auth"; // Better Auth
-import { headers } from "next/headers";
+import { headers, cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { WorkspaceService } from "@/lib/workspaces";
 import { ObservabilityService } from "@/lib/observability";
@@ -29,7 +29,9 @@ export default async function DashboardPage() {
         )
     }
 
-    const activeWorkspace = workspaces[0];
+    const cookieStore = await cookies();
+    const activeWorkspaceId = cookieStore.get("active-workspace")?.value;
+    const activeWorkspace = workspaces.find(w => w.id === activeWorkspaceId) || workspaces[0];
     const runs = await ObservabilityService.getRecentRuns(activeWorkspace.id, 10);
 
     return (

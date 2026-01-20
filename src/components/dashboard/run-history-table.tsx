@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { RunStatus } from "@prisma/client"
 import { formatDistanceToNow } from "date-fns" // We might need to install date-fns
 import Link from "next/link"
-import { ArrowRight, Clock, AlertCircle, check } from "lucide-react"
+import { ArrowRight, Clock, AlertCircle, Check } from "lucide-react"
 
 // Minimal interface for the UI
 interface RunSummary {
@@ -60,9 +60,11 @@ export function RunHistoryTable({ runs }: { runs: RunSummary[] }) {
                                 <TableCell>
                                     {run.durationMs ? `${run.durationMs}ms` : '-'}
                                 </TableCell>
-                                <TableCell className="text-muted-foreground">
-                                    {/* fallback if date-fns not installed, usually we'd use it */}
-                                    {new Date(run.startedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}
+                                <TableCell className="text-muted-foreground whitespace-nowrap">
+                                    <div className="flex items-center gap-1.5" title={new Date(run.startedAt).toLocaleString()}>
+                                        <Clock className="h-3 w-3" />
+                                        {formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })}
+                                    </div>
                                 </TableCell>
                                 <TableCell className="text-right">
                                     <Link href={`/dashboard/runs/${run.id}`}>

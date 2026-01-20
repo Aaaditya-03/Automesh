@@ -113,7 +113,7 @@ export class BillingService {
                 });
 
                 // 3. Issue Credits
-                await CreditService.addCredits(workspaceId, credits, `Purchase: ${entity.id}`);
+                await CreditService.addCredits(workspaceId, credits, 'PURCHASE', `Purchase: ${entity.id}`);
             }
         }
     }

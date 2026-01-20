@@ -1,5 +1,5 @@
 import { ComposabilityService } from "../src/lib/composability";
-import { AutomationContract } from "../src/lib/contracts";
+import { AutomationContract } from "../src/lib/types/automation";
 import { z } from "zod";
 
 // --- MOCK DATA ---
